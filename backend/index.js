@@ -1,4 +1,21 @@
-require('dotenv').config({ path: __dirname + '/.env' });
+// Load environment variables first
+require('dotenv').config();
+
+// Validate required environment variables
+const requiredEnvVars = ['MONGODB_URI', 'JWT_SECRET', 'SESSION_SECRET'];
+const missingEnvVars = requiredEnvVars.filter(varName => !process.env[varName]);
+
+if (missingEnvVars.length > 0) {
+  console.error('❌ Missing required environment variables:', missingEnvVars.join(', '));
+  console.error('💡 Please set these variables in Railway or your .env file');
+  if (process.env.NODE_ENV === 'production') {
+    // In production, continue with defaults but log warnings
+    console.warn('⚠️  Continuing with default values - this may cause issues');
+  } else {
+    process.exit(1);
+  }
+}
+
 const dns = require('dns');
 const express = require('express');
 const mongoose = require("mongoose");
@@ -263,13 +280,19 @@ const connectDB = async () => {
     console.log('📍 Environment:', process.env.NODE_ENV || 'development');
     console.log('🔗 MongoDB URI:', process.env.MONGODB_URI ? 'Set' : 'Not set');
     
+    if (!process.env.MONGODB_URI) {
+      throw new Error('MONGODB_URI environment variable is not set');
+    }
+    
     const connectOptions = {
-      serverSelectionTimeoutMS: 10000, // Increase timeout for Railway
+      serverSelectionTimeoutMS: 10000,
       socketTimeoutMS: 45000,
       bufferMaxEntries: 0,
       maxPoolSize: 10,
       minPoolSize: 5,
-      family: 4 // Use IPv4, skip IPv6
+      family: 4, // Use IPv4, skip IPv6
+      retryWrites: true,
+      w: 'majority'
     };
 
     const conn = await mongoose.connect(process.env.MONGODB_URI, connectOptions);
@@ -351,40 +374,6 @@ const startServer = async () => {
     process.exit(1);
   }
 };
-
-async function main(){
-  const primaryUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/codecohort';
-  
-  console.log('🔍 Environment check:');
-  console.log('MONGODB_URI from env:', process.env.MONGODB_URI ? 'SET' : 'NOT SET');
-  console.log('Using URI:', primaryUri.replace(/\/\/.*:.*@/, '//***:***@')); // Hide credentials
-
-  const connectOptions = {
-    serverSelectionTimeoutMS: 30000,
-    socketTimeoutMS: 45000,
-    family: 4 // Use IPv4, skip IPv6
-  };
-
-  const tryConnect = async (uri, label) => {
-    console.log(`🔗 Attempting MongoDB connection [${label}] → ${uri.startsWith('mongodb+srv://') ? 'Atlas Cloud' : 'Local'}`);
-    await mongoose.connect(uri, connectOptions);
-    console.log(`✅ Connected to MongoDB [${label}]`);
-  };
-
-  try {
-    await tryConnect(primaryUri, 'MongoDB Atlas');
-  } catch (error) {
-    console.error('❌ MongoDB connection failed:', error.message);
-    console.error('💡 Please check your internet connection and MongoDB Atlas credentials');
-    process.exit(1);
-  }
-
-  server.listen(5000, () => {
-    console.log('🚀 Server started on port 5000');
-    console.log('📡 Socket.IO server ready for connections');
-    console.log('💾 Database: Connected to MongoDB Atlas');
-  });
-}
 
 // Start the server using Railway-optimized startup
 startServer().catch(err => {

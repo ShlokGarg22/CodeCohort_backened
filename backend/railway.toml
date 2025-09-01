@@ -8,3 +8,7 @@ restartPolicyMaxRetries = 10
 
 [variables]
 NODE_ENV = "production"
+
+[build.watchPatterns]
+include = ["**/*.js", "**/*.json", "package*.json"]
+ignore = ["node_modules/**", "logs/**", "*.log"]
