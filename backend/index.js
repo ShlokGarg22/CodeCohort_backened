@@ -48,13 +48,21 @@ const server = createServer(app);
 // Track connected users
 const connectedUsers = new Map();
 
-// Enhanced Socket.IO configuration
+// Enhanced Socket.IO configuration for Railway
+const corsOptions = {
+  origin: [
+    process.env.FRONTEND_URL || 'http://localhost:3000',
+    /\.vercel\.app$/, // Allow all Vercel preview deployments
+    /\.railway\.app$/ // Allow Railway domains
+  ],
+  methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS', 'PATCH'],
+  credentials: true,
+  allowedHeaders: ['Content-Type', 'Authorization', 'x-csrf-token'],
+  optionsSuccessStatus: 200
+};
+
 const io = new Server(server, {
-  cors: {
-    origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-    methods: ['GET', 'POST'],
-    credentials: true
-  },
+  cors: corsOptions,
   transports: ['websocket', 'polling'],
   allowEIO3: true
 });
@@ -74,11 +82,8 @@ app.use(rateLimits.general);
 // Trust proxy for accurate IP addresses (important for rate limiting)
 app.set('trust proxy', 1);
 
-// CORS configuration
-app.use(cors({
-  origin: process.env.FRONTEND_URL || 'http://localhost:3000',
-  credentials: true
-}));
+// CORS configuration for Railway
+app.use(cors(corsOptions));
 
 // Body parsing middleware
 app.use(express.json({ limit: '10mb' })); // Limit JSON payload size
@@ -115,6 +120,17 @@ app.use("/api/v1/chat", rateLimits.chat, chatRouter);
 app.use("/api/v1/ai", aiRouter);
 app.use("/api/v1/admin", adminRouter);
 app.use("/api/v1/debug", debugRouter);
+
+// Enhanced health check route for Railway
+app.get('/health', (req, res) => {
+  res.status(200).json({ 
+    status: 'OK', 
+    timestamp: new Date().toISOString(),
+    uptime: process.uptime(),
+    environment: process.env.NODE_ENV || 'development',
+    port: process.env.PORT || 5000
+  });
+});
 
 // Enhanced health check route
 app.get('/api/v1/health', (req, res) => {
@@ -240,6 +256,102 @@ app.use((req, res) => {
   });
 });
 
+// Database connection with Railway optimizations
+const connectDB = async () => {
+  try {
+    console.log('🔍 Attempting to connect to MongoDB...');
+    console.log('📍 Environment:', process.env.NODE_ENV || 'development');
+    console.log('🔗 MongoDB URI:', process.env.MONGODB_URI ? 'Set' : 'Not set');
+    
+    const connectOptions = {
+      serverSelectionTimeoutMS: 10000, // Increase timeout for Railway
+      socketTimeoutMS: 45000,
+      bufferMaxEntries: 0,
+      maxPoolSize: 10,
+      minPoolSize: 5,
+      family: 4 // Use IPv4, skip IPv6
+    };
+
+    const conn = await mongoose.connect(process.env.MONGODB_URI, connectOptions);
+
+    console.log(`✅ MongoDB Connected: ${conn.connection.host}`);
+    console.log(`📊 Database Name: ${conn.connection.name}`);
+    
+    // Handle connection events
+    mongoose.connection.on('error', (err) => {
+      console.error('❌ MongoDB connection error:', err);
+    });
+
+    mongoose.connection.on('disconnected', () => {
+      console.log('🔌 MongoDB disconnected');
+    });
+
+    mongoose.connection.on('reconnected', () => {
+      console.log('🔄 MongoDB reconnected');
+    });
+
+    return conn;
+  } catch (error) {
+    console.error('❌ Database connection failed:', error.message);
+    console.error('🔍 Full error:', error);
+    
+    // In production, retry connection instead of exiting
+    if (process.env.NODE_ENV === 'production') {
+      console.log('🔄 Retrying connection in 5 seconds...');
+      setTimeout(connectDB, 5000);
+    } else {
+      process.exit(1);
+    }
+  }
+};
+
+// Start server with Railway configuration
+const startServer = async () => {
+  try {
+    await connectDB();
+    
+    // Port configuration for Railway
+    const PORT = process.env.PORT || 5000;
+    
+    const serverInstance = server.listen(PORT, '0.0.0.0', () => {
+      console.log(`🚀 Server running on port ${PORT}`);
+      console.log(`📍 Environment: ${process.env.NODE_ENV || 'development'}`);
+      console.log(`🌐 Frontend URL: ${process.env.FRONTEND_URL}`);
+      console.log(`📡 Socket.IO server ready for connections`);
+      console.log(`💾 Database: Connected to MongoDB`);
+      
+      if (process.env.NODE_ENV === 'production') {
+        console.log(`🔗 Server URL: https://your-railway-app.railway.app`);
+      } else {
+        console.log(`🔗 Server URL: http://localhost:${PORT}`);
+      }
+    });
+
+    // Graceful shutdown for Railway
+    const gracefulShutdown = (signal) => {
+      console.log(`\n📡 ${signal} received, shutting down gracefully...`);
+      serverInstance.close((err) => {
+        if (err) {
+          console.error('❌ Error during server shutdown:', err);
+          process.exit(1);
+        }
+        console.log('✅ Server closed successfully');
+        mongoose.connection.close(() => {
+          console.log('✅ MongoDB connection closed');
+          process.exit(0);
+        });
+      });
+    };
+
+    process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+    process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  } catch (error) {
+    console.error('❌ Failed to start server:', error);
+    process.exit(1);
+  }
+};
+
 async function main(){
   const primaryUri = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/codecohort';
   
@@ -274,4 +386,8 @@ async function main(){
   });
 }
 
-main().catch(err => console.error(err));
+// Start the server using Railway-optimized startup
+startServer().catch(err => {
+  console.error('❌ Server startup failed:', err);
+  process.exit(1);
+});
